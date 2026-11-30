@@ -8,6 +8,8 @@ website:
   site-url: "https://laurasalop03.github.io"
   favicon: assets/favicon.png
   navbar:
+    logo: assets/favicon.png
+    logo-alt: "LS logo"
     left:
       - href: index.qmd
         text: Home
