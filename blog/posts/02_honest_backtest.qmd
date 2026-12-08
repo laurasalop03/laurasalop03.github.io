@@ -1,0 +1,120 @@
+---
+title: "Does a Moving-Average Rule Survive an Honest Backtest?"
+description: "Testing a 20/50 SMA crossover on SPY with next-open execution, interest on cash and transaction costs, against buy-and-hold."
+author: "Laura Salas López"
+date: "2026-12-08"
+categories: [backtesting, transaction costs]
+image: ../../assets/blog/02_honest_backtest/preview.png
+image-alt: "Growth of $1 from 2010 to 2026 for buy-and-hold SPY and two versions of a 20/50 SMA strategy; buy-and-hold ends far above both."
+---
+
+## Why most backtests look good
+
+A backtest is a simulation of how a strategy would have done in the past. It is easy to make one that looks better than real life, often without noticing. Two common mistakes are:
+
+- **Trading at the price you used to decide.** If the signal uses today's closing price, you only know it after the close, so you can't realistically trade at that same price.
+- **Ignoring costs.** Every trade can involve broker commissions and some slippage (the difference between the price we expected and the price we actually get).
+
+In this post, I test a simple trend-following rule on `SPY`, the S&P 500 ETF, from 2010 to 2026, first with the shortcuts and then without them, and compare it with just buying and holding.
+
+**The short answer: the strategy loses to buy-and-hold even before costs, and costs barely change that.** The rest of the post explains why.
+
+> Code: You can explore the <a href="https://github.com/laurasalop03/research-blog/blob/main/research/02-honest-backtest/honest_backtest.ipynb" target="_blank" rel="noopener noreferrer">Jupyter notebook on GitHub</a> to see the strategies and comparison.
+
+## The strategy: a 20/50 moving-average rule
+
+A simple moving average (SMA) is the average of the last $n$ prices. Here, I use two: the 20-day SMA and the 50-day SMA, the mean of the last 20 and 50 closing prices.
+
+The rule is to hold `SPY` when the SMA(20) is above the SMA(50), and hold cash otherwise. Rules like this are meant to help avoid large falls. Their problem is that they always react late: when a rise starts, the strategy buys after part of it has already happened, and when a fall starts, it sells after some losses.
+
+![The shaded periods are when the rule is invested. It switched 81 times in 16.6 years, and was invested 72.8% of the days.](../../assets/blog/02_honest_backtest/sma_signal.png){#fig-signal width=100% fig-alt="SPY adjusted price on a log scale from 2010 to 2026 with its 20-day and 50-day moving averages. Shaded bands mark the days the strategy is invested, and triangles mark each buy and sell."}
+
+## Making the backtest honest
+
+There are three important things: timing, cash and costs. Let's go one by one.
+
+**Timing.** The signal uses the day's closing price, so we can't trade at that same price. You look at Monday's close, decide what to do, and trade at Tuesday's open, at Tuesday's price. Trading at Monday's close would assume we knew the close before it happened. I ran both versions to see how much this matters.
+
+**Cash.** When the strategy is out of the market, the money doesn't sit idle: in practice it could be invested in T-bills or a money market fund. So I let cash earn approximately the 3-month US T-bill yield. Leaving it at 0% would be unfair to the strategy.
+
+**Costs.** Every trade has costs: the **commission** the broker charges, and **slippage**. I measure both in basis points (1 bp = 0.01%) of the traded amount, per side, so buying and later selling counts as two trades. Basis points keep the cost the same in relative terms, whether `SPY` costs \$80 (as in 2010) or almost \$800 (as in 2026). I tried a commission of 0–2 bps and slippage of 1–5 bps, so up to 7 bps per side. These are assumptions, not quotes from a real broker, and are probably on the cautious side for an ETF as heavily traded as `SPY`.
+
+I also ran a few checks to make sure I hadn't made a mistake:
+
+- **A hand-worked example:** I ran the backtest function on five made-up prices, with cash interest and a cost, and checked it gave the same returns I computed by hand.
+- **A look-ahead check:** for several dates, I recomputed the position using only the prices before that day and checked it matched.
+- **An exact check:** buy-and-hold without costs must grow by exactly the ratio between the last and first opening prices.
+
+## Result 1: timing and costs
+
+![Before costs, $1 grows to $8.76 with buy-and-hold, against $3.60 with the realistic SMA and $3.30 with the same-close shortcut.](../../assets/blog/02_honest_backtest/equity_gross.png){#fig-equity width=100% fig-alt="Growth of $1 on a log scale from 2010 to 2026 for buy-and-hold, the SMA strategy traded at the next open, and the SMA strategy traded at the same close. Buy-and-hold ends near $8.8; the two SMA lines end near $3.6 and $3.3 and are flat while in cash."}
+
+Before costs, buy-and-hold is already far ahead of both SMA versions (@fig-equity). One explanation is that `SPY` had a strong upward trend over this period. As mentioned earlier, the SMA enters trends late and spends 27% of the time in cash, missing part of those gains.
+
+I expected the same-close shortcut to look better than the realistic version, but it did slightly worse. Part of the difference is that the two versions hold the position over different intervals (close to close vs open to open), so it is not only the execution price. In this sample the shortcut didn't flatter the strategy, but it still changed the numbers, and you can't know in which direction beforehand.
+
+Once we add costs, the gap with buy-and-hold grows, because buy-and-hold pays them once, on the first day, while the strategy pays them every time it trades. We can estimate the loss: if the strategy makes $n$ trades per year and each costs $k$ bps, it loses about $n \times k$ bps per year. Here $n = 4.9$, so at 7 bps it should lose about 34 bps, or 0.34 percentage points (pp) of yearly return.
+
+To compare them I use the **CAGR** (compound annual growth rate): the constant yearly return that would give the same final value.
+
+| Cost per side | SMA CAGR | Buy-and-hold CAGR | Gap | Loss to costs (estimate) |
+|---|---|---|---|---|
+| 0 bps | 8.02% | 13.95% | -5.93 pp | – |
+| 7 bps | 7.65% | 13.94% | -6.29 pp | 0.37 pp (0.34) |
+
+The estimate was close. The real loss is a bit bigger because a constant loss compounds with the strategy's growth: $0.341 \times 1.080 = 0.368$. **With fewer than 5 trades a year, costs only cost 0.37 pp. The 5.93 pp gap was there before them.**
+
+However, the final value alone doesn't settle it. A strategy can earn less than another but take much less risk, and some investors would prefer it. So next I looked at the risk of each of them.
+
+## Result 2: what about risk?
+
+- **Volatility:** how much the daily returns move, annualized.
+- **Sharpe ratio:** excess return over cash per unit of volatility. Higher means more return for each unit of risk taken.
+- **Maximum drawdown:** the largest fall from a previous peak to a later low.
+
+|  | CAGR | Volatility | Sharpe | Max drawdown |
+|---|---|---|---|---|
+| Buy-and-hold | 13.95% | 16.47% | 0.78 | -32.05% |
+| SMA, next open, no costs | 8.02% | 11.47% | 0.60 | -26.36% |
+| SMA, next open, 7 bps | 7.65% | 11.47% | 0.57 | -26.88% |
+| SMA, same close, no costs | 7.44% | 11.55% | 0.55 | -27.68% |
+
+The SMA does give a smoother ride: lower volatility and a smaller maximum drawdown. But its Sharpe ratio is lower, so the risk it removes is smaller than the return it gives up. **It is worse per unit of risk, not just in total.**
+
+![Buy-and-hold's worst fall was the 2020 crash; the strategy's was 2022-2023, and it took longer to recover.](../../assets/blog/02_honest_backtest/drawdowns.png){#fig-drawdown width=100% fig-alt="Drawdown in percent from 2010 to 2026 for buy-and-hold and the SMA strategy at 7 bps. Buy-and-hold reaches about -32% in 2020, where the SMA stays near -15%. In 2011 and 2022-2023 the SMA falls as much as or more than buy-and-hold."}
+
+The two worst falls happened at different times (@fig-drawdown). Buy-and-hold's was the 2020 COVID crash: -32% between 18 February and 20 March. The SMA sold on 4 March and bought back on 1 May at a lower price, so it avoided most of it.
+
+In 2022-2023, though, the SMA fell slightly more than buy-and-hold and took longer to recover: it got back to its previous peak in November 2024, against December 2023 for buy-and-hold. The reason is **whipsaw**: in a market that goes down and up without a clear trend, the rule keeps selling after a drop and buying back after a rise. In 4 of its 5 round trips in 2022-2023, it bought back at a higher price than it sold.
+
+## Does it hold in both halves?
+
+A result over 16 years can come from a single episode, like 2020. So I split the period at its middle day and repeated the analysis on each half:
+
+- March 2010 - July 2018: a mostly steady bull market, with a sharp fall in 2011.
+- July 2018 - October 2026: the 2020 crash, the 2022 bear market and much higher T-bill rates.
+
+|  | CAGR | Sharpe | Max drawdown |
+|---|---|---|---|
+| **First half** | | | |
+| Buy-and-hold | 13.08% | 0.90 | -20.15% |
+| SMA, 7 bps | 6.22% | 0.61 | -24.18% |
+| **Second half** | | | |
+| Buy-and-hold | 14.82% | 0.70 | -32.05% |
+| SMA, 7 bps | 9.09% | 0.54 | -26.88% |
+
+Buy-and-hold has a better CAGR and Sharpe ratio in both halves. The drawdown is different: in the first half buy-and-hold won, and in the second one the SMA won, only because it avoided most of the COVID crash. In 2011 the SMA was whipsawed again: it bought on 20 July, sold after the August fall and bought back higher in October, so it fell more than buy-and-hold.
+
+## What did I learn?
+
+- A backtest has to be right before anything else. If the simulation is wrong, every conclusion built on it is wrong too.
+- Be realistic about the timing. You can use a closing price to decide your next move, but you can't trade at it.
+- Costs barely mattered here. With fewer than 5 trades per year, 7 bps per side cost 0.37 pp a year. For strategies that trade much more often, they could make a big difference, and the $n \times k$ estimate is a quick way to check before running a backtest.
+- The SMA enters trends late, so in an asset like `SPY`, which mostly went up in this period, buy-and-hold beats it. Its main benefit, a smaller drawdown, came from a single episode.
+
+The study also has limitations:
+
+- One asset and one period, with no long bear market like 2008, where trend filters are supposed to help most.
+- One fixed pair of windows (20/50).
+- No taxes. Each sale would realize gains, so they would probably hurt the strategy more than buy-and-hold.
+- No statistical test of whether the differences are significant.
